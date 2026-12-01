@@ -1,8 +1,8 @@
 const mongoose = require('mongoose');
 require('dotenv').config();
 
-// Use the MongoDB Atlas connection string provided by the user or fallback to local
-const mongoURI = process.env.MONGODB_URI || 'mongodb+srv://BasanthPR:BasIta%4018@cluster0.scx53vu.mongodb.net/uber_eats_db?retryWrites=true&w=majority';
+// Use the configured MongoDB connection string or the local development database
+const mongoURI = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/uber_eats_db';
 
 const connectDB = async () => {
   try {

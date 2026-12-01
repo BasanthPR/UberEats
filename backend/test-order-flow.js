@@ -69,7 +69,7 @@ async function testOrderFlow() {
     // Initialize MongoDB connection
     console.log('Connecting to MongoDB...');
     
-    await mongoose.connect(process.env.MONGODB_URI || 'mongodb+srv://BasanthPR:BasIta%4018@cluster0.scx53vu.mongodb.net/uber_eats_db?retryWrites=true&w=majority', {
+    await mongoose.connect(process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/uber_eats_db', {
       useNewUrlParser: true,
       useUnifiedTopology: true
     });

@@ -69,7 +69,7 @@ app.use(session({
   resave: false,
   saveUninitialized: false,
   store: MongoStore.create({
-    mongoUrl: process.env.MONGODB_URI || 'mongodb+srv://BasanthPR:BasIta%4018@cluster0.scx53vu.mongodb.net/uber_eats_db?retryWrites=true&w=majority',
+    mongoUrl: process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/uber_eats_db',
     collectionName: 'sessions'
   }),
   cookie: { 

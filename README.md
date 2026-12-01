@@ -1,194 +1,83 @@
-# UberEats Clone - Distributed Systems Project
+# UberEats | Event-Driven Food Ordering Backend
 
-This is an UberEats clone application built with React, Node.js, MongoDB, Docker, Kubernetes, and Kafka. The project is a part of the Distributed Systems course (DATA 236).
+This DATA 236 Distributed Systems course project follows an order from a customer's cart to a restaurant's fulfillment queue. The Express API owns the transaction-facing workflow, MongoDB stores the order and session, and Kafka carries order and notification events to consumers. The checked-out source supports running the backend independently.
 
-## Technologies Used
+## From menu to fulfillment
 
-- **Frontend**: React, Redux, Bootstrap
-- **Backend**: Node.js, Express
-- **Database**: MongoDB
-- **Messaging**: Kafka
-- **Containerization**: Docker
-- **Orchestration**: Kubernetes
-- **Testing**: JMeter
+1. **Account and catalog.** Customers and restaurants register or sign in with a session cookie. Restaurants maintain profiles, delivery fees, estimated delivery windows, and menu items. Customers browse restaurants and dishes, save favorites, and manage a single-restaurant cart.
+2. **Checkout.** The order API reads unit prices from stored dish records, multiplies by quantity, and adds the restaurant's delivery fee. It saves an order with status `placed`, clears the cart, and publishes `order-created` and `restaurant-notification`. Card and cash are stored as order fields.
+3. **Fulfillment.** A restaurant can list its own orders and update their status. The API persists the change and publishes `order-updated` and `customer-notification`. The customer can retrieve the order from their own session. The restaurant can archive completed orders.
+4. **Event processing.** Three consumer groups run inside the Express process. The order consumer reads creation and update events and reconciles stored status. The restaurant consumer can move an untouched demo order from `placed` to `Preparing` after 15 seconds, then to `On the Way` after another 15 seconds. The customer notification consumer logs status updates.
 
-## Test Accounts
+## Architecture and stack
 
-Use these accounts to test the application's features:
-
-### Customer Accounts
-- **Email**: customer@test.com
-- **Password**: password123
-
-### Restaurant Accounts
-- **Pizza Palace**:
-  - **Email**: pizza@restaurant.com
-  - **Password**: password123
-
-- **Sushi Haven**:
-  - **Email**: sushi@restaurant.com
-  - **Password**: password123
-
-- **Taco Town**:
-  - **Email**: taco@restaurant.com
-  - **Password**: password123
-
-- **Mylapore SJ**:
-  - **Email**: mylapore@restaurant.com
-  - **Password**: password123
-
-## How to Test the Order Flow
-
-1. **Login as a customer** using the customer credentials.
-2. Browse to a registered restaurant (Pizza Palace, Sushi Haven, etc.).
-3. Add items to your cart and proceed to checkout.
-4. After placing the order, you can view it in your orders section.
-5. **Login as the restaurant owner** using the corresponding restaurant account.
-6. Navigate to the restaurant dashboard and orders section to see incoming orders.
-7. Update order statuses as a restaurant owner to see the status change for the customer.
-
-## Project Structure
-
-- `/frontend` - React frontend with Redux for state management
-- `/backend` - Node.js Express API server
-- `/kubernetes` - Kubernetes deployment configurations
-- `/jmeter` - JMeter test plans for performance testing
-
-## Setup Instructions
-
-### Prerequisites
-
-- Node.js (v14 or higher)
-- MongoDB (v4 or higher)
-- Docker and Docker Compose
-- Kubernetes cluster (Minikube for local development)
-- Kafka
-
-### Local Development Setup
-
-1. **Clone the repository**
-
-```bash
-git clone <repository-url>
-cd UberEats
+```mermaid
+flowchart LR
+    C[Customer and restaurant HTTP clients] --> A[Node.js and Express REST API]
+    A --> M[(MongoDB application data and sessions)]
+    A --> K[Apache Kafka topics]
+    K --> G[Order, restaurant and notification consumers]
+    G --> M
+    G --> L[Local event logs]
 ```
 
-2. **Set up environment variables**
+| Layer | Implementation |
+| --- | --- |
+| HTTP and identity | Node.js, Express 4, CORS, body-parser, cookie-parser, express-session and connect-mongo. bcryptjs hashes passwords with a cost factor of 10. Session cookies are configured for one day. |
+| Storage and uploads | MongoDB and Mongoose 8 for users, customer and restaurant profiles, dishes and orders. Carts are embedded in customer profiles in the active API. Multer handles profile and dish images on the local filesystem. |
+| Messaging | Apache Kafka and KafkaJS 2.2.4. The app initializes 4 topics with 1 partition and replication factor 1 per topic when it creates them, and runs 3 consumer groups. |
+| Delivery and testing | Dockerfile, Docker Compose and Kubernetes manifests, Apache JMeter load-plan template, Node.js demo scripts, and local Kafka logs. |
 
-```bash
-# For backend
-cp backend/.env.example backend/.env
-# Edit the .env file with your configuration
-```
+| API prefix | Responsibility |
+| --- | --- |
+| `/auth` | Health, registration, role-specific sign-in, current session, and logout |
+| `/customer` | Profile, profile image, favorites, cart, and order history |
+| `/restaurant` | Public discovery, restaurant profile, and profile image |
+| `/dishes` | Dish creation and editing, restaurant menu reads |
+| `/orders` | Checkout, customer and restaurant queues, order details, fulfillment and archiving |
 
-3. **Install dependencies**
+[HTTP server](backend/server.js) · [Order routes](backend/routes/orderRoutes.js) · [Order model](backend/models/Order.js) · [Kafka configuration](backend/config/kafka.js) · [Consumer handlers](backend/services/kafkaConsumers.js)
 
-```bash
-# Install backend dependencies
+MongoDB writes happen before Kafka publishes. The demo has no transactional outbox, and the logs record a send attempt before the broker acknowledges it. Consumer-side records show what was actually received. Notification handlers log events locally. Payments and estimated delivery windows are recorded fields, and the demo does not charge cards or dispatch couriers.
+
+## What was verified
+
+A local smoke run used Node.js 23.11.0, MongoDB 6.0.22 and a single Kafka 3.9.0 broker. It checked 17 HTTP responses, including the expected `401` for a guest accessing a protected route. It created separate customer and restaurant sessions, published a menu item, filled a cart, checked out, and retrieved the updated order from both roles.
+
+- **Checkout.** Two items at $12.50 each plus a $3.99 delivery fee gave $28.99. The server used the stored dish price and cleared the cart after saving the order.
+- **Order state and events.** A restaurant update moved the order from `placed` to `Delivered`. A subsequent customer read confirmed the persisted status after the local logs recorded consumer receipt on all 4 topics for that order. A second order left untouched was observed moving to `Preparing` and then `On the Way` through the Kafka demo consumer.
+
+The [JMeter plan](jmeter/UberEats_TestPlan.jmx) configures the workloads below. These numbers describe the test plan. There are no committed latency percentiles, throughput, or error-rate results.
+
+| JMeter group | Virtual users | Ramp-up | Loops per user |
+| --- | ---: | ---: | ---: |
+| Authentication | 50 | 10 s | 5 |
+| Restaurant API | 100 | 20 s | 10 |
+| Order processing | 30 | 15 s | 2 |
+
+The plan needs a few updates before a repeatable run. Use `/restaurant` for discovery, capture the Express session cookie from a login response, use valid MongoDB fixture IDs, and extract `$.order_id` from checkout. The [archived Kafka excerpt](kafka-demo-export/kafka-messages-excerpt.md) illustrates event flow.
+
+## Run locally
+
+Start MongoDB and a Kafka broker. From the repository root, run the backend with local configuration.
+
+```sh
 cd backend
-npm install
-
-# Install frontend dependencies
-cd ../frontend
-npm install
-```
-
-4. **Seed the database**
-
-```bash
-cd backend
-npm run seed
-```
-
-5. **Start the development servers**
-
-```bash
-# Start backend server
-cd backend
-npm run dev
-
-# Start frontend server
-cd frontend
+npm ci
+export MONGODB_URI=mongodb://127.0.0.1:27017/uber_eats_db
+export KAFKA_BROKER=localhost:9092
+export SESSION_SECRET="$(openssl rand -hex 32)"
 npm start
 ```
 
-### Docker Setup
-
-```bash
-# Build and start all services
-docker-compose up --build
+```sh
+curl --fail --silent --show-error http://localhost:3002/auth/health
 ```
 
-### Kubernetes Deployment
+Wait for `Kafka setup complete` before testing order events. The health endpoint checks the HTTP process. Watch `backend/logs/kafka-messages.log` for event records or use [the demo scripts](backend/demo-kafka-with-logs.js) with an isolated database. For a clean walkthrough, register one customer and one restaurant, save their cookies separately, add a dish, add it to the cart, post an order, and check the resulting events and order status. `npm run seed` clears and populates the application collections. Run it only against a disposable development database. [MongoDB setup](backend/MONGODB-SETUP.md)
 
-```bash
-# Create namespace
-kubectl apply -f kubernetes/namespace.yaml
+## Deployment files and checkout scope
 
-# Deploy MongoDB
-kubectl apply -f kubernetes/mongodb.yaml
+The backend [Dockerfile](backend/Dockerfile) uses Node.js 18 Alpine and exposes port 3002. [Docker Compose](docker-compose.yml) describes MongoDB, Kafka and ZooKeeper, and the API and frontend services. The [Kubernetes backend manifest](kubernetes/backend.yaml) configures two API replicas, an HTTP readiness probe, and a 1 GiB shared upload claim. These are deployment settings from the repository. The local smoke run used standalone processes.
 
-# Deploy Kafka and Zookeeper
-kubectl apply -f kubernetes/kafka.yaml
-
-# Deploy backend service
-kubectl apply -f kubernetes/backend.yaml
-
-# Deploy frontend service
-kubectl apply -f kubernetes/frontend.yaml
-```
-
-## Features
-
-- User authentication (signup, login, logout)
-- Restaurant browsing and searching
-- Menu viewing
-- Cart management
-- Order placement and tracking
-- Restaurant and dish rating
-- User profiles
-
-## Performance Testing
-
-JMeter tests are available in the `/jmeter` directory. To run the tests:
-
-1. Install Apache JMeter
-2. Open the JMeter GUI
-3. Load the test plan from `/jmeter/UberEats_TestPlan.jmx`
-4. Configure the test parameters as needed
-5. Run the test plan
-
-## AWS Deployment
-
-The application can be deployed to AWS using:
-
-- Amazon EKS for Kubernetes orchestration
-- Amazon MSK for Kafka
-- Amazon DocumentDB for MongoDB
-- Amazon S3 for static file storage
-- Amazon CloudFront for content delivery
-
-Follow the Kubernetes deployment steps and update the environment variables to point to your AWS resources.
-
-## Project Structure Explanation
-
-### Backend Services
-
-- **Authentication Service**: Manages user authentication and sessions
-- **Restaurant Service**: Handles restaurant data and search functionality
-- **Order Service**: Processes and tracks orders
-- **Notification Service**: Sends notifications via Kafka
-
-### Kafka Topics
-
-- `order-created`: Published when a new order is created
-- `order-updated`: Published when an order status is updated
-- `restaurant-notification`: Notifications for restaurant owners
-- `customer-notification`: Notifications for customers
-
-### Redux State Management
-
-- `auth`: Manages user authentication state
-- `restaurants`: Stores restaurant data
-- `cart`: Manages shopping cart state
-- `orders`: Tracks order status and history 
+The `frontend/` entry points to an external Git commit and the repository has no `.gitmodules` mapping for it. A standard clone provides the backend, tests and deployment files. Building the Compose frontend service or frontend Kubernetes image requires the missing frontend checkout.

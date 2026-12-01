@@ -51,7 +51,7 @@ services:
     environment:
       - NODE_ENV=development
       - PORT=3002
-      - MONGODB_URI=mongodb+srv://BasanthPR:BasIta%4018@cluster0.scx53vu.mongodb.net/uber_eats_db?retryWrites=true&w=majority
+      - MONGODB_URI=mongodb://mongo:27017/uber_eats_db
       - KAFKA_BROKER=kafka:29092
       - SESSION_SECRET=mysecretkey
       - FRONTEND_URL=http://localhost:3000
